@@ -1,0 +1,8 @@
+# Entorno de pruebas y cuadernos
+jupyter
+
+# Matemáticas vectoriales
+numpy
+
+# Modelos de IA locales (Embeddings)
+sentence-transformers
