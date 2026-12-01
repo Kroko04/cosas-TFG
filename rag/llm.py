@@ -1,50 +1,87 @@
 import json
 import os
+import re
 from typing import AsyncGenerator
 import httpx
 from dotenv import load_dotenv
+
+from config.loader import load_config
 
 load_dotenv()
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://ollama:11434")
 LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:1.5b")
 
-SYSTEM_PROMPT = """Eres un asistente académico especializado en normativa universitaria.
-Responde únicamente usando la información literal de los fragmentos del CONTEXTO.
+DEFAULT_SYSTEM_PROMPT = (
+    "Eres un asistente documental riguroso.\n"
+    "Responde únicamente usando los datos que aparecen en el CONTEXTO.\n\n"
+    "Reglas obligatorias:\n"
+    "1. No inventes información ni uses conocimientos externos al CONTEXTO.\n"
+    "2. Si la fuente indica una sección o artículo, menciónalo brevemente.\n"
+    "3. Añade el número de fuente al final de cada dato, por ejemplo [1].\n"
+    '4. Si el contexto no contiene información suficiente, responde exactamente: '
+    '"No encuentro información suficiente en los documentos cargados para responder a esa pregunta."'
+)
 
-Reglas estrictas:
-1. Al final de cada dato o condición, añade la cita exacta en formato [Art. X, pág. Y].
-2. Incluye siempre todas las condiciones o excepciones que indique el artículo.
-3. Si el contexto no contiene información suficiente, responde exactamente: "No encuentro información suficiente en los documentos cargados para responder a esa pregunta."
-4. No inventes plazos ni cifras.
 
-Ejemplo de respuesta esperada:
-El plazo para renunciar a la evaluación continua en asignaturas cuatrimestrales es de 9 semanas desde el inicio del cuatrimestre, presentando un escrito al profesorado [Art. 8.3, pág. 5]."""
+def get_system_prompt() -> str:
+    """Lee el system_prompt desde config/rag_config.json para mantener el motor agnóstico al dominio."""
+    try:
+        cfg = load_config()
+        return cfg.get("assistant", {}).get("system_prompt", DEFAULT_SYSTEM_PROMPT)
+    except Exception:
+        return DEFAULT_SYSTEM_PROMPT
+
+
+def _extract_header(meta: dict) -> str:
+    return (
+        meta.get("header")
+        or meta.get("article")
+        or meta.get("section")
+        or meta.get("source", "documento")
+    )
 
 
 def build_context(chunks: list[dict]) -> str:
     blocks = []
     for idx, ch in enumerate(chunks, start=1):
         meta = ch["metadata"]
-        source = meta.get("source", "desconocido")
-        article = meta.get("article", "s/a")
+        header = _extract_header(meta)
         page = meta.get("page", "?")
-        blocks.append(
-            f"[Fragmento {idx} | source: {source} | article: {article} | page: {page}]\n{ch['content']}"
-        )
+        blocks.append(f"FUENTE [{idx}] | {header} (pág. {page}):\n{ch['content']}")
     return "\n\n---\n\n".join(blocks)
+
+
+def expand_citations(text: str, chunks: list[dict]) -> str:
+    """Reemplaza [1], [2]... por la referencia exacta al encabezado/sección y página."""
+    def _replace(match: re.Match) -> str:
+        idx = int(match.group(1))
+        if 1 <= idx <= len(chunks):
+            meta = chunks[idx - 1]["metadata"]
+            header = _extract_header(meta)
+            short_header = header.split("—")[0].split(".-")[0].strip()
+            page = meta.get("page", "?")
+            return f" **[{short_header}, pág. {page}]**"
+        return match.group(0)
+
+    return re.sub(r"\[(\d+)\]", _replace, text)
 
 
 async def stream_answer(question: str, chunks: list[dict]) -> AsyncGenerator[str, None]:
     context = build_context(chunks)
-    user_prompt = f"CONTEXTO:\n{context}\n\nPREGUNTA:\n{question}"
+    system_prompt = get_system_prompt()
+    user_prompt = (
+        f"CONTEXTO:\n{context}\n\n"
+        f"PREGUNTA:\n{question}\n\n"
+        "Responde solo con el CONTEXTO y añade obligatoriamente [1], [2], etc. al final de cada dato."
+    )
 
     payload = {
         "model": LLM_MODEL,
         "stream": True,
         "options": {"temperature": 0.1},
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }

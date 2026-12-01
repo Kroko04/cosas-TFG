@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 
 @dataclass
-class LegalChunk:
+class DocumentChunk:
     content: str
-    article: str
+    header: str
     section: str
     split_level: str
     token_count: int
@@ -13,75 +13,22 @@ class LegalChunk:
     page_end: int
 
 
-ORDINAL_WORDS = (
-    r"(?:primero|primera|segundo|segunda|tercero|tercera|cuarto|cuarta|"
-    r"quinto|quinta|sexto|sexta|s[ée]ptimo|s[ée]ptima|octavo|octava|"
-    r"noveno|novena|d[ée]cimo|d[ée]cima|und[ée]cimo|duod[ée]cimo|[úu]nico|[úu]nica)"
-)
-
-# Prioridad 1A: Artículos (numéricos, ordinales en letra o formato "12. art."), Disposiciones y Capítulos
-LEVEL_1_STRUCTURAL = re.compile(
-    rf"(?im)(?=^(?:"
-    rf"Art[íi]culo\s+(?:\d+(?:\.\d+)*[ºª]?|{ORDINAL_WORDS})\b|"
-    rf"Art\.\s*(?:\d+(?:\.\d+)*[ºª]?|{ORDINAL_WORDS})\s*[\.\-—:]|"
-    rf"\d+(?:\.\d+)*\.\s*art\b|"
-    rf"Disposici[óo]n\s+(?:adicional|transitoria|derogatoria|final)\b|"
-    rf"(?:T[ÍI]TULO|CAP[ÍI]TULO|SECCI[ÓO]N)\s+(?:[IVXLCDM\d]+|{ORDINAL_WORDS})\b"
-    rf"))"
-)
-
-CHAPTER_ONLY_RE = re.compile(
-    rf"(?is)^(?:T[ÍI]TULO|CAP[ÍI]TULO|SECCI[ÓO]N)\s+(?:[IVXLCDM\d]+|{ORDINAL_WORDS})[^\n]*(?:\n[^\n]{{1,120}})?$"
-)
-
-ARTICLE_HEADER_RE = re.compile(
-    rf"(?im)^("
-    rf"Art[íi]culo\s+(?:\d+(?:\.\d+)*[ºª]?|{ORDINAL_WORDS})[^\n]*|"
-    rf"Art\.\s*(?:\d+(?:\.\d+)*[ºª]?|{ORDINAL_WORDS})\s*[\.\-—:][^\n]*|"
-    rf"\d+(?:\.\d+)*\.\s*art[^\n]*|"
-    rf"Disposici[óo]n\s+(?:adicional|transitoria|derogatoria|final)[^\n]*"
-    rf")"
-)
-
-# Prioridad 1B: Subapartados (admite también erratas tipo "3-.")
-LEVEL_2_SUBSECTION = re.compile(r"(?m)(?=^(?:\d+(?:\.\d+)*\s*(?:\.-|-\.|[.\-)])\s+|[a-z]\)\s+))")
-
-# Prioridad 2: Cascada de puntuación (sin cortar párrafos ya unidos por líneas visuales)
-LEVEL_3_PUNCTUATION = [
-    re.compile(r"\n{2,}"),           # Párrafos
-    re.compile(r"\n+"),              # Saltos de línea reales
-    re.compile(r"(?<=[.!?])\s+"),    # Fin de oración
-    re.compile(r"(?<=[;:])\s+"),     # Punto y coma / dos puntos
-    re.compile(r"(?<=,)\s+"),        # Comas
-]
-
-_STRUCTURAL_LINE_START = re.compile(
-    rf"(?i)^(?:"
-    rf"Art[íi]culo\s+(?:\d+|{ORDINAL_WORDS})\b|"
-    rf"Art\.\s*(?:\d+|{ORDINAL_WORDS})\s*[\.\-—:]|"
-    rf"\d+(?:\.\d+)*\.\s*art\b|"
-    rf"Disposici[óo]n\s+(?:adicional|transitoria|derogatoria|final)\b|"
-    rf"(?:T[ÍI]TULO|CAP[ÍI]TULO|SECCI[ÓO]N)\s+(?:[IVXLCDM\d]+|{ORDINAL_WORDS})\b|"
-    rf"\d+(?:\.\d+)*\s*(?:\.-|-\.|[.\-)])\s+|"
-    rf"[a-z]\)\s+|[-•]\s+"
-    rf")"
-)
-
-
 def count_tokens(text: str) -> int:
-    """Conteo ligero de tokens (palabras + signos) sin dependencias pesadas."""
     return len(re.findall(r"\w+|[^\w\s]", text))
 
 
-def _unwrap_visual_lines(text: str) -> str:
-    """Une saltos de línea visuales del PDF dentro de un mismo párrafo sin tocar cabeceras."""
+def _unwrap_visual_lines(text: str, structural_starts: list[re.Pattern]) -> str:
+    """Une saltos de línea visuales del PDF sin romper cabeceras ni listas del perfil."""
+    def _is_boundary(line: str) -> bool:
+        return any(p.match(line) for p in structural_starts)
+
     out: list[str] = []
     for line in text.split("\n"):
         s = line.strip()
         if not s:
             out.append("")
             continue
-        if not out or out[-1] == "" or _STRUCTURAL_LINE_START.match(s) or _STRUCTURAL_LINE_START.match(out[-1]):
+        if not out or out[-1] == "" or _is_boundary(s) or _is_boundary(out[-1]):
             out.append(s)
         elif re.search(r"[.!?:;]$", out[-1]):
             out.append(s)
@@ -90,22 +37,21 @@ def _unwrap_visual_lines(text: str) -> str:
     return "\n".join(out)
 
 
-def clean_pdf_page(text: str) -> str:
-    """Limpia guiones de fin de línea, números de página y une líneas partidas por el PDF."""
+def clean_page_text(text: str, structural_starts: list[re.Pattern]) -> str:
     text = re.sub(r"(\w+)-\n(\w+)", r"\1\2", text)
-    text = re.sub(r"(?im)^\s*(?:p[áa]gina\s*)?\d+(?:\s*(?:de|/)\s*\d+)?\s*$", "", text)
+    text = re.sub(r"(?im)^.{0,120}\b(?:p[áa]gina|page)\s+\d+\s*(?:de|of|/)\s*\d+\s*$", "", text)
+    text = re.sub(r"(?im)^\s*\d+\s*$", "", text)
     text = re.sub(r"[ \t]+", " ", text)
-    text = _unwrap_visual_lines(text)
+    text = _unwrap_visual_lines(text, structural_starts)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
 def _split_by_token_limit(text: str, max_tokens: int, overlap_tokens: int) -> list[str]:
-    """Prioridad 3: corte estricto por cantidad de tokens o fin de texto."""
     words = text.split()
     if not words:
         return []
-    pieces = []
+    pieces: list[str] = []
     start = 0
     while start < len(words):
         end = start
@@ -125,7 +71,6 @@ def _split_by_token_limit(text: str, max_tokens: int, overlap_tokens: int) -> li
 
 
 def _merge_units(units: list[str], max_tokens: int, overlap_tokens: int, joiner: str = " ") -> list[str]:
-    """Agrupa unidades contiguas hasta llenar max_tokens aplicando solape controlado."""
     chunks: list[str] = []
     current = ""
     for unit in units:
@@ -154,32 +99,37 @@ def _split_body_priority(
     text: str,
     max_tokens: int,
     overlap_tokens: int,
+    subsection_re: re.Pattern | None,
+    punctuation_res: list[re.Pattern],
     level_idx: int = 0,
 ) -> list[tuple[str, str]]:
     text = text.strip()
     if not text:
         return []
     if count_tokens(text) <= max_tokens:
-        return [(text, "article_regex" if level_idx == 0 else "punctuation")]
+        return [(text, "structural_regex" if level_idx == 0 else "punctuation")]
 
-    # Prioridad 1B: subapartados (1., 2., a), b))
+    # Prioridad 1B: subapartados definidos en el perfil
     if level_idx == 0:
-        parts = [p.strip() for p in LEVEL_2_SUBSECTION.split(text) if p.strip()]
-        if len(parts) > 1:
-            merged = _merge_units(parts, max_tokens, overlap_tokens, joiner="\n")
-            results = []
-            for m in merged:
-                if count_tokens(m) <= max_tokens:
-                    results.append((m, "subsection_regex"))
-                else:
-                    results.extend(_split_body_priority(m, max_tokens, overlap_tokens, level_idx=1))
-            return results
+        if subsection_re is not None:
+            parts = [p.strip() for p in subsection_re.split(text) if p.strip()]
+            if len(parts) > 1:
+                merged = _merge_units(parts, max_tokens, overlap_tokens, joiner="\n")
+                results = []
+                for m in merged:
+                    if count_tokens(m) <= max_tokens:
+                        results.append((m, "subsection_regex"))
+                    else:
+                        results.extend(
+                            _split_body_priority(m, max_tokens, overlap_tokens, subsection_re, punctuation_res, level_idx=1)
+                        )
+                return results
         level_idx = 1
 
     # Prioridad 2: cascada de puntuación
     punct_idx = level_idx - 1
-    if punct_idx < len(LEVEL_3_PUNCTUATION):
-        pattern = LEVEL_3_PUNCTUATION[punct_idx]
+    if punct_idx < len(punctuation_res):
+        pattern = punctuation_res[punct_idx]
         parts = [p.strip() for p in pattern.split(text) if p.strip()]
         if len(parts) > 1:
             joiner = "\n\n" if punct_idx == 0 else ("\n" if punct_idx == 1 else " ")
@@ -189,36 +139,45 @@ def _split_body_priority(
                 if count_tokens(m) <= max_tokens:
                     results.append((m, "punctuation"))
                 else:
-                    results.extend(_split_body_priority(m, max_tokens, overlap_tokens, level_idx=level_idx + 1))
+                    results.extend(
+                        _split_body_priority(
+                            m, max_tokens, overlap_tokens, subsection_re, punctuation_res, level_idx=level_idx + 1
+                        )
+                    )
             return results
-        return _split_body_priority(text, max_tokens, overlap_tokens, level_idx=level_idx + 1)
+        return _split_body_priority(
+            text, max_tokens, overlap_tokens, subsection_re, punctuation_res, level_idx=level_idx + 1
+        )
 
-    # Prioridad 3: límite de tokens
+    # Prioridad 3: límite estricto de tokens
     return [(p, "token_limit") for p in _split_by_token_limit(text, max_tokens, overlap_tokens)]
 
 
-def chunk_legal_document(
-    pages: list[tuple[int, str]],
-    max_tokens: int = 240,
-    overlap_tokens: int = 25,
-) -> list[LegalChunk]:
-    """
-    Aplica chunking jerárquico por prioridad sobre el documento completo,
-    preservando el rango exacto de páginas y reinyectando cabeceras de artículo.
-    """
+def chunk_document(pages: list[tuple[int, str]], profile: dict) -> list[DocumentChunk]:
+    max_tokens = int(profile.get("max_tokens", 240))
+    overlap_tokens = int(profile.get("overlap_tokens", 25))
+
+    structural_re = re.compile(profile["structural_regex"]) if profile.get("structural_regex") else None
+    header_re = re.compile(profile["header_regex"]) if profile.get("header_regex") else None
+    chapter_only_re = re.compile(profile["chapter_only_regex"]) if profile.get("chapter_only_regex") else None
+    subsection_re = re.compile(profile["subsection_regex"]) if profile.get("subsection_regex") else None
+    punctuation_res = [re.compile(p) for p in profile.get("punctuation_cascade", ["\\n{2,}", "(?<=[.!?])\\s+"])]
+
+    boundary_res = [p for p in (structural_re, subsection_re) if p is not None]
+
     full_parts: list[str] = []
     page_spans: list[tuple[int, int, int]] = []
     cursor = 0
 
     for page_num, raw_text in pages:
-        cleaned = clean_pdf_page(raw_text)
+        cleaned = clean_page_text(raw_text, boundary_res)
         if not cleaned:
             continue
         start = cursor
         full_parts.append(cleaned)
         cursor += len(cleaned)
         page_spans.append((start, cursor, page_num))
-        cursor += 2  # longitud de "\n\n" separador entre páginas
+        cursor += 2
 
     full_text = "\n\n".join(full_parts)
     if not full_text:
@@ -234,13 +193,15 @@ def chunk_legal_document(
                 p_end = pnum
         return p_start, max(p_start, p_end)
 
-    matches = list(LEVEL_1_STRUCTURAL.finditer(full_text))
-    boundaries = [m.start() for m in matches]
-    if not boundaries or boundaries[0] > 0:
-        boundaries = [0] + boundaries
-    boundaries.append(len(full_text))
+    if structural_re is not None:
+        boundaries = [m.start() for m in structural_re.finditer(full_text)]
+        if not boundaries or boundaries[0] > 0:
+            boundaries = [0] + boundaries
+        boundaries.append(len(full_text))
+    else:
+        boundaries = [0, len(full_text)]
 
-    chunks: list[LegalChunk] = []
+    chunks: list[DocumentChunk] = []
     current_section = "General"
 
     for i in range(len(boundaries) - 1):
@@ -249,29 +210,28 @@ def chunk_legal_document(
         if not raw_block:
             continue
 
-        # Actualizar contexto de Capítulo/Título sin generar un chunk huérfano
-        if CHAPTER_ONLY_RE.match(raw_block) and count_tokens(raw_block) <= 35:
+        if chapter_only_re and chapter_only_re.match(raw_block) and count_tokens(raw_block) <= 35:
             current_section = " ".join(raw_block.split())[:140]
             continue
 
-        header_match = ARTICLE_HEADER_RE.match(raw_block)
+        header_match = header_re.match(raw_block) if header_re else None
         if header_match:
-            article_header = " ".join(header_match.group(1).split())[:140]
+            header_title = " ".join(header_match.group(1).split())[:140]
             body = raw_block[header_match.end():].strip()
         else:
-            article_header = "Preámbulo / General"
+            first_line = raw_block.splitlines()[0].strip()
+            header_title = first_line[:140] if (structural_re and structural_re.match(first_line)) else "General"
             body = raw_block
 
         p_start, p_end = find_pages(b_start, b_end)
 
-        # Si el artículo entero entra en el límite, se conserva completo
         if count_tokens(raw_block) <= max_tokens or not body:
             chunks.append(
-                LegalChunk(
+                DocumentChunk(
                     content=raw_block,
-                    article=article_header,
+                    header=header_title,
                     section=current_section,
-                    split_level="article_regex",
+                    split_level="structural_regex",
                     token_count=count_tokens(raw_block),
                     page_start=p_start,
                     page_end=p_end,
@@ -279,17 +239,16 @@ def chunk_legal_document(
             )
             continue
 
-        # Si hay que dividir el artículo, anteponer su cabecera a cada sub-chunk
-        prefix = f"{article_header}\n" if header_match else ""
+        prefix = f"{header_title}\n" if header_match else ""
         budget = max(50, max_tokens - count_tokens(prefix))
-        sub_pieces = _split_body_priority(body, max_tokens=budget, overlap_tokens=overlap_tokens)
+        sub_pieces = _split_body_priority(body, budget, overlap_tokens, subsection_re, punctuation_res)
 
         for piece, level in sub_pieces:
             final_text = f"{prefix}{piece}".strip()
             chunks.append(
-                LegalChunk(
+                DocumentChunk(
                     content=final_text,
-                    article=article_header,
+                    header=header_title,
                     section=current_section,
                     split_level=level,
                     token_count=count_tokens(final_text),

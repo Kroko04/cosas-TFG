@@ -1,31 +1,46 @@
 {
   "assistant": {
-    "name": "Asistente Documental RAG",
-    "welcome_message": "Asistente listo. Hazme cualquier pregunta sobre los documentos cargados.",
     "domain": "general",
-    "system_prompt": "Eres un asistente documental riguroso. Responde únicamente usando la información literal de los fragmentos del CONTEXTO. Cita siempre la fuente y página con formato [source, pág. page]. Si no hay evidencia suficiente, indícalo claramente sin inventar datos."
+    "welcome_message": "Asistente documental RAG listo. Hazme cualquier pregunta sobre los documentos cargados o ajusta los filtros en el icono de configuración.",
+    "system_prompt": "Eres un asistente documental riguroso.\nResponde únicamente usando los datos que aparecen en el CONTEXTO.\n\nReglas obligatorias:\n1. No inventes información ni uses conocimientos externos al CONTEXTO.\n2. Si conoces la sección o artículo de la fuente, menciónalo brevemente.\n3. Cuando sea posible, añade el número de fuente al final de cada dato, por ejemplo [1].\n4. Si el contexto no contiene información suficiente, responde exactamente: \"No encuentro información suficiente en los documentos cargados para responder a esa pregunta.\""
   },
   "default_profile": "generic",
   "file_rules": [
     { "pattern": "*normativa*", "profile": "legal_es" },
-    { "pattern": "*reglamento*", "profile": "legal_es" }
+    { "pattern": "*reglamento*", "profile": "legal_es" },
+    { "pattern": "*estatuto*", "profile": "legal_es" },
+    { "pattern": "*ley*", "profile": "legal_es" }
   ],
   "profiles": {
     "generic": {
       "max_tokens": 240,
       "overlap_tokens": 25,
-      "structural_regex": "(?m)(?=^(?:#{1,3}\\s+|\\d+(?:\\.\\d+){0,2}\\s+[A-ZÁÉÍÓÚÑ]))",
+      "header_field_name": "section",
+      "structural_regex": "(?m)(?=^(?:#{1,3}\\s+|\\d+(?:\\.\\d+){0,2}\\.?\\s+[A-ZÁÉÍÓÚÑ]))",
+      "header_regex": "(?m)^((?:#{1,3}\\s+|\\d+(?:\\.\\d+){0,2}\\.?\\s+[A-ZÁÉÍÓÚÑ])[^\\n]*)",
+      "chapter_only_regex": null,
       "subsection_regex": "(?m)(?=^(?:[-•*]\\s+|[a-z]\\)\\s+))",
-      "punctuation_cascade": ["\\n{2,}", "\\n+", "(?<=[.!?])\\s+", "(?<=[;:])\\s+", "(?<=,)\\s+"],
-      "header_field_name": "section"
+      "punctuation_cascade": [
+        "\\n{2,}",
+        "\\n+",
+        "(?<=[.!?])\\s+",
+        "(?<=[;:])\\s+"
+      ]
     },
     "legal_es": {
       "max_tokens": 240,
       "overlap_tokens": 25,
-      "structural_regex": "(?im)(?=^(?:Art[íi]culo\\s+(?:\\d+(?:\\.\\d+)*[ºª]?|primero|segundo|tercero|cuarto|quinto|sexto|s[ée]ptimo|octavo|noveno|d[ée]cimo|[úu]nico)\\b|Art\\.\\s*\\d+\\s*[\\.\\-—:]|\\d+(?:\\.\\d+)*\\.\\s*art\\b|Disposici[óo]n\\s+(?:adicional|transitoria|derogatoria|final)\\b|(?:T[ÍI]TULO|CAP[ÍI]TULO|SECCI[ÓO]N)\\s+(?:[IVXLCDM\\d]+|[úu]nico)\\b))",
+      "header_field_name": "article",
+      "structural_regex": "(?im)(?=^(?:Art[íi]culo\\s+(?:\\d+(?:\\.\\d+)*[ºª]?|primero|primera|segundo|segunda|tercero|tercera|cuarto|cuarta|quinto|quinta|sexto|sexta|s[ée]ptimo|s[ée]ptima|octavo|octava|noveno|novena|d[ée]cimo|d[ée]cima|und[ée]cimo|duod[ée]cimo|[úu]nico|[úu]nica)\\b|Art\\.\\s*(?:\\d+(?:\\.\\d+)*[ºª]?|[úu]nico)\\s*[\\.\\-—:]|\\d+(?:\\.\\d+)*\\.\\s*art\\b|Disposici[óo]n\\s+(?:adicional|transitoria|derogatoria|final)\\b|(?:T[ÍI]TULO|CAP[ÍI]TULO|SECCI[ÓO]N)\\s+(?:[IVXLCDM\\d]+|[úu]nico|[úu]nica)\\b))",
+      "header_regex": "(?im)^(Art[íi]culo\\s+(?:\\d+(?:\\.\\d+)*[ºª]?|primero|primera|segundo|segunda|tercero|tercera|cuarto|cuarta|quinto|quinta|sexto|sexta|s[ée]ptimo|s[ée]ptima|octavo|octava|noveno|novena|d[ée]cimo|d[ée]cima|und[ée]cimo|duod[ée]cimo|[úu]nico|[úu]nica)[^\\n]*|Art\\.\\s*(?:\\d+(?:\\.\\d+)*[ºª]?|[úu]nico)\\s*[\\.\\-—:][^\\n]*|\\d+(?:\\.\\d+)*\\.\\s*art[^\\n]*|Disposici[óo]n\\s+(?:adicional|transitoria|derogatoria|final)[^\\n]*)",
+      "chapter_only_regex": "(?is)^(?:T[ÍI]TULO|CAP[ÍI]TULO|SECCI[ÓO]N)\\s+(?:[IVXLCDM\\d]+|[úu]nico|[úu]nica)[^\\n]*(?:\\n[^\\n]{1,120})?$",
       "subsection_regex": "(?m)(?=^(?:\\d+(?:\\.\\d+)*\\s*(?:\\.-|-\\.|[.\\-)])\\s+|[a-z]\\)\\s+))",
-      "punctuation_cascade": ["\\n{2,}", "\\n+", "(?<=[.!?])\\s+", "(?<=[;:])\\s+", "(?<=,)\\s+"],
-      "header_field_name": "article"
+      "punctuation_cascade": [
+        "\\n{2,}",
+        "\\n+",
+        "(?<=[.!?])\\s+",
+        "(?<=[;:])\\s+"
+      ]
     }
   }
 }
