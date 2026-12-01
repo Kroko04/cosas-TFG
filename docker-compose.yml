@@ -22,7 +22,7 @@ services:
     image: ollama/ollama:latest
     container_name: tfg-ollama
     ports:
-      - "11434:11434"
+      - "11435:11434"
     volumes:
       - ollama_data:/root/.ollama
     restart: unless-stopped
